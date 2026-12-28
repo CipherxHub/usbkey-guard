@@ -547,9 +547,11 @@ def convert(work_dir: str, vault_dir: str, passphrase: str | None = None,
     data = vault / "data"
     names = [f"{i:05d}.enc" for i in range(len(files))]
     existed, registered = vault.exists(), False
+    vault.mkdir(parents=True, exist_ok=True)
+    # Creating this folder claims the vault. It fails if another window got here
+    # first, and then nothing below may run: the cleanup would hit its files.
+    data.mkdir()
     try:
-        vault.mkdir(parents=True, exist_ok=True)
-        data.mkdir(exist_ok=True)
         entries = fileops.each(
             lambda job: fileops.encrypt_file(key, job[0][0], data / job[1], job[0][1],
                                              MAX_FILE_BYTES),
@@ -763,11 +765,16 @@ def update(vault_id: str, passphrase: str | None = None, drop_streams: bool = Fa
         jobs.append((path, name, old["rel"] if old else rel))
     manifest_path = vault_dir / "manifest.json"
     swapped = False
+    made: list[str] = []  # only these may be cleaned up; see encrypt_file
+
+    def encrypt(job: tuple[Path, str, str]) -> dict[str, Any]:
+        path, name, rel = job
+        entry = fileops.encrypt_file(key, path, data / name, rel, MAX_FILE_BYTES)
+        made.append(name)
+        return entry
+
     try:
-        entries = fileops.each(
-            lambda job: fileops.encrypt_file(key, job[0], data / job[1], job[2],
-                                             MAX_FILE_BYTES),
-            jobs, _stage(progress, "Encrypting"))
+        entries = fileops.each(encrypt, jobs, _stage(progress, "Encrypting"))
         fileops.each(lambda e: fileops.decrypt_file(key, _enc_path(v, e["enc"]), e),
                      entries, _stage(progress, "Verifying"))
         fresh = {os.path.normcase(e["rel"]): e for e in entries}
@@ -777,6 +784,9 @@ def update(vault_id: str, passphrase: str | None = None, drop_streams: bool = Fa
             [fresh.get(os.path.normcase(e["rel"]), e) for e in m["files"]]
             + [e for e in entries if os.path.normcase(e["rel"]) not in known])
         new_manifest["dirs"] = sorted(m.get("dirs", []) + new_dirs)
+        if _manifest(v) != m:
+            raise RuntimeError("another window changed this vault meanwhile; "
+                               "nothing was changed, run the update again")
         tmp = vault_dir / "manifest.json.tmp"
         try:
             _write_json_durable(tmp, new_manifest)
@@ -787,7 +797,7 @@ def update(vault_id: str, passphrase: str | None = None, drop_streams: bool = Fa
         swapped = True
     except BaseException:
         if not swapped:
-            _discard_ciphertext(data, names)
+            _discard_ciphertext(data, made)
         raise
 
     if _manifest(v) != new_manifest:
