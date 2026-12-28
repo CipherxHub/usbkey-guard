@@ -23,13 +23,7 @@ DEFAULT_SETTINGS = {"grace_seconds": 3, "shutdown_grace_seconds": 15}
 
 
 def _corrupt_message(exc: Exception) -> str:
-    import time
-    saved = None
-    try:
-        saved = CONFIG.with_name(CONFIG.name + ".corrupt-" + time.strftime("%Y%m%d-%H%M%S"))
-        saved.write_bytes(CONFIG.read_bytes())
-    except OSError:
-        saved = None
+    saved = statewrite.keep_corrupt_copy(CONFIG)
     tail = f" A copy was saved to {saved}." if saved else ""
     return (
         f"state file is corrupt: {CONFIG} ({exc}).{tail} "
@@ -208,7 +202,14 @@ def unlock_all(dry_run: bool = False, force: bool = False,
                     continue
                 try:
                     snap = snapshot.load(rid)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    if acl.is_locked(path):
+                        # Capturing now would record the locked permissions as
+                        # the original ones and lose the real ones for good.
+                        raise VerifyDrift(
+                            f"the saved permissions are unreadable ({exc}). "
+                            "Use the manual recovery runbook: usbkey export-recovery"
+                        ) from exc
                     snap = snapshot.capture(path)
                 if dry_run:
                     acl.apply_unlock(path, snap, dry_run=True)

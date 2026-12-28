@@ -2,7 +2,7 @@ r"""Append-only, checksummed write-ahead journal and atomic state snapshot.
 
 Every mutation must write an `intent` record and fsync it BEFORE touching a
 protected object, then a `done` record after. Records are self-checksumming so a
-torn write at the tail can be detected and discarded safely.
+torn write can be detected and skipped without losing the records after it.
 """
 import hashlib
 import json
@@ -55,6 +55,8 @@ class Journal:
         payload.setdefault("rid", uuid.uuid4().hex)
         payload["crc"] = _digest(payload)
         line = (json.dumps(payload, sort_keys=True, default=str) + "\n").encode("utf-8")
+        if self._tail_is_torn():
+            line = b"\n" + line  # keep this record off the damaged line
         fd = os.open(str(WAL), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             os.write(fd, line)
@@ -62,6 +64,15 @@ class Journal:
         finally:
             os.close(fd)
         return payload
+
+    @staticmethod
+    def _tail_is_torn() -> bool:
+        try:
+            with open(WAL, "rb") as f:
+                f.seek(-1, os.SEEK_END)
+                return f.read(1) != b"\n"
+        except OSError:
+            return False  # missing or empty
 
     def intent(self, op: str, root_id: str, path: str, pre: dict[str, Any],
                planned: dict[str, Any]) -> dict[str, Any]:
@@ -82,7 +93,7 @@ class Journal:
         })
 
     def records(self) -> list[dict[str, Any]]:
-        """Read records in order; stop at the first torn/corrupt line."""
+        """Read records in order, skipping lines a crash left incomplete."""
         if not WAL.exists():
             return []
         out = []
@@ -91,10 +102,12 @@ class Journal:
                 try:
                     record = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError):
-                    break
+                    continue
+                if not isinstance(record, dict):
+                    continue
                 crc = record.pop("crc", None)
                 if crc != _digest(record):
-                    break
+                    continue
                 out.append(record)
         return out
 
