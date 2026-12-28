@@ -1,0 +1,53 @@
+{
+  "bind": "v2",
+  "created": "2026-12-28T20:32:43Z",
+  "dirs": [
+    "sub",
+    "sub/empty"
+  ],
+  "files": [
+    {
+      "enc": "00000.enc",
+      "enc_sha256": "ead6b2baa249c8fdd611f016504923f8c5c0db799fd5fbe2e30738b2fcfa2d75",
+      "nonce": "f73b2a81c50b32bac3bff246",
+      "rel": "empty.bin",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "enc": "00001.enc",
+      "enc_sha256": "07d60df5b57edb69845be2d1a2e53f9b310d37326c9c1a44b5ddc42e0f54710e",
+      "nonce": "97a58b998ebfc4c272d34b43",
+      "rel": "hello.txt",
+      "sha256": "dddba69ea7d9dfa3b77445360c925c4621d6d66190f6784b9df2ece27f514477",
+      "size": 19
+    },
+    {
+      "enc": "00002.enc",
+      "enc_sha256": "435c0a0f93d350c7cd503ce54fe4bad015b625d31bf29e589acbe5dae816b227",
+      "nonce": "4deab10e17415051d53b58c5",
+      "rel": "sub/binary.dat",
+      "sha256": "f8b0585eb91f58c007a5634362c9f90d8543822c113f702523bc7b73408a9392",
+      "size": 76800
+    },
+    {
+      "enc": "00003.enc",
+      "enc_sha256": "50a851968b87012dcd06675cdf5aa0ac2cf13d9f3775e6ff195ea7796863b269",
+      "nonce": "8a7914591a627d2c98e667c5",
+      "rel": "sub/b\u00fccher-\u65e5\u672c.txt",
+      "sha256": "3ea3ecf3c6e8926a80588b6ce8335bdba74f2837d8fbb918a788bec8da8ed8f8",
+      "size": 16
+    }
+  ],
+  "id": "f5f15a7340d10d2f",
+  "kdf": {
+    "n": 65536,
+    "p": 1,
+    "r": 8
+  },
+  "salt": "893380cd280dfc035e119dc669d2aa8f",
+  "source_file": null,
+  "v": 1,
+  "vault_dir": "C:\\fixture\\vault",
+  "work_dir": "C:\\fixture\\work"
+}

@@ -166,6 +166,7 @@ def test_corrupt_enforce_config_is_reported_not_reset(isolated_state):
     assert enforce.CONFIG.read_text(encoding="utf-8") == "not json at all"
 
 
+@pytest.mark.elevated
 def test_remove_root_refuses_while_locked(isolated_state, tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "protected_prefixes", lambda: [])
     folder = tmp_path / "private"

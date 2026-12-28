@@ -1,0 +1,10 @@
+{
+  "vaults": [
+    {
+      "id": "f5f15a7340d10d2f",
+      "source_file": null,
+      "vault_dir": "C:\\fixture\\vault",
+      "work_dir": "C:\\fixture\\work"
+    }
+  ]
+}

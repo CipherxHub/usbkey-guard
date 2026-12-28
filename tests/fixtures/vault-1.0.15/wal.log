@@ -1,0 +1,3 @@
+{"crc": "2fe54af82f16a81fab64971a5101e78a3c48508ca8f32a35f7a2b7229815feb9", "op": "lock", "path": "C:\\fixture\\acl", "phase": "intent", "planned": {}, "pre": {"owner": "S-1-5-18"}, "rid": "c3688911e70d49ec885e6f88ff417b06", "root": "r1", "ts": "2026-12-28T20:32:43Z"}
+{"crc": "d2f2743c7446141ae5fe02309b97db6bb629f3f82e4cb72ec02d5577dcece807", "intent": "c3688911e70d49ec885e6f88ff417b06", "op": "done", "phase": "done", "post": {}, "rid": "4c9357ce7c45471ca0a9b22eb0851342", "ts": "2026-12-28T20:32:43Z"}
+{"crc": "d7fd394c7fc0e8bf4a4905129f5727a9fe508727841483652dbb394734ce550a", "op": "unlock", "path": "C:\\fixture\\acl2", "phase": "intent", "planned": {}, "pre": {}, "rid": "d7f0748c01a94fb8ae9e0f3e032a6294", "root": "r2", "ts": "2026-12-28T20:32:43Z"}

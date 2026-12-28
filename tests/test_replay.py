@@ -4,6 +4,8 @@ import pytest
 from usbkey_guard import acl, enforce, journal, paths, snapshot
 from usbkey_guard.errors import JournalUnreconciled
 
+pytestmark = pytest.mark.elevated
+
 
 @pytest.fixture
 def protected_root(isolated_state, tmp_path, monkeypatch):
