@@ -11,9 +11,10 @@ import win32api
 import win32con
 import win32file
 
-from . import config, enforce, keystore, setup_app, vault
+from . import config, enforce, keystore, progress, setup_app, vault
 from . import __version__ as VERSION
 from .log import get_log
+from .passphrase import weakness
 
 _log = get_log("tui")
 
@@ -201,6 +202,12 @@ def do_encrypt() -> None:
         print("Passphrases do not match or are empty.")
         pause()
         return
+    if weak := weakness(pw1):
+        print("That passphrase is easy to guess:", weak + ".")
+        if ask("Type YES to use it anyway: ").upper() != "YES":
+            print("Cancelled. Nothing was changed.")
+            pause()
+            return
     count = 1 if target.is_file() else len([p for p in target.rglob("*") if p.is_file()])
     print(f"\n{count} file(s) will be encrypted. Plaintext is removed only after verification.")
     if ask("Type YES to continue: ").upper() != "YES":
@@ -208,10 +215,12 @@ def do_encrypt() -> None:
         pause()
         return
     try:
-        m = vault.convert(str(target), vault_raw, passphrase=pw1, yes=True)
+        with progress.shown() as show:
+            m = vault.convert(str(target), vault_raw, passphrase=pw1, yes=True,
+                              progress=show)
         print("\nDONE. Vault id:", m["id"])
         if m.get("kept"):
-            print("These files changed during conversion and were kept as plaintext:")
+            print("These files changed or were in use, and were kept as plaintext:")
             for name in m["kept"]:
                 print("  " + name)
         print("WRITE DOWN YOUR PASSPHRASE - it is never stored.")
@@ -232,7 +241,8 @@ def do_unlock() -> None:
         return
     pw = getpass.getpass("Passphrase (hidden): ")
     try:
-        files = vault.unlock(v["id"], passphrase=pw)
+        with progress.shown() as show:
+            files = vault.unlock(v["id"], passphrase=pw, progress=show)
         print("\nDONE. Restored", len(files), "file(s).")
     except Exception as exc:
         text = str(exc)
@@ -255,7 +265,43 @@ def do_lock() -> None:
         print("DONE. Removed", len(removed), "plaintext file(s).")
     except Exception as exc:
         print("NOT LOCKED:", exc)
-        print("A changed file was preserved - no work was lost.")
+        print("Those files were kept - no work was lost.")
+    try:
+        extra = vault.untracked(v["id"])
+    except Exception:
+        extra = []  # an unreadable vault was already reported above
+    if extra:
+        print("\nNot in the vault, so still readable:")
+        for name in extra[:20]:
+            print("  " + name)
+        if len(extra) > 20:
+            print(f"  (+{len(extra) - 20} more)")
+        print("Menu option 12 puts new and edited files into the vault.")
+    pause()
+
+
+def do_update() -> None:
+    heading("SAVE CHANGES INTO A VAULT")
+    if not key_drive():
+        print("Insert the enrolled USB stick first.")
+        pause()
+        return
+    v = choose_vault()
+    if not v:
+        pause()
+        return
+    print("\nEdited files replace their old version in the vault, and new files are")
+    print("added. Files missing from the folder stay in the vault.")
+    pw = getpass.getpass("Passphrase (hidden): ")
+    try:
+        with progress.shown() as show:
+            r = vault.update(v["id"], passphrase=pw, progress=show)
+        print("\nDONE.", len(r["updated"]), "updated,", len(r["added"]), "added.")
+        for name in r["updated"] + r["added"]:
+            print("  " + name)
+        print("The files are still readable. Lock the vault when you are finished.")
+    except Exception as exc:
+        print("NOT CHANGED:", type(exc).__name__, exc)
     pause()
 
 
@@ -276,7 +322,9 @@ def do_remove() -> None:
     keep = ask("Keep the encrypted copy on disk as a backup? [y/N]: ").lower() == "y"
     pw = getpass.getpass("Passphrase (hidden): ")
     try:
-        r = vault.remove(v["id"], passphrase=pw, yes=True, keep_ciphertext=keep)
+        with progress.shown() as show:
+            r = vault.remove(v["id"], passphrase=pw, yes=True, keep_ciphertext=keep,
+                             progress=show)
         print("\nDONE.", r["files"], "file(s) are now ordinary files.")
         print("Encrypted copy:", "kept at " + r["vault_dir"] if keep else "deleted")
         for note in r["leftovers"]:
@@ -285,8 +333,8 @@ def do_remove() -> None:
         text = str(exc)
         print("NOT CHANGED:", text)
         if "refusing to overwrite" in text:
-            print("You edited these files after unlocking. Move the edited copies")
-            print("aside, unlock again, then stop protection.")
+            print("You edited these files after unlocking. Save the changes into the")
+            print("vault first (menu option 12), then stop protection.")
         elif "InvalidTag" in type(exc).__name__ or "InvalidTag" in text:
             print("Wrong passphrase, wrong USB stick, or damaged ciphertext.")
     pause()
@@ -356,7 +404,7 @@ def do_uninstall() -> None:
     print("This removes from this PC:")
     print("  - the Start menu shortcut and the Program Files copy")
     print("  - the background service usbkey-enforcer")
-    print("  - the state folder (registrations, logs)")
+    print("  - the state folder (registrations, logs), except replaced key files")
     print("  - the Python package usbkey-guard")
     print("\nThis does NOT touch:")
     print("  - your USB stick: key.dat stays, so your vaults stay readable")
@@ -476,12 +524,13 @@ def _main() -> int:
         print("  9) Background service")
         print(" 10) Export recovery bundle")
         print(" 11) Remove usbkey from this PC")
+        print(" 12) Save changes into a vault")
         print("  0) Exit")
         choice = ask("\nChoose: ")
         actions = {
             "1": show_status, "2": do_enroll, "3": do_encrypt, "4": do_unlock,
             "5": do_lock, "6": do_verify, "7": do_attach, "8": do_remove,
-            "9": do_service, "10": do_export, "11": do_uninstall,
+            "9": do_service, "10": do_export, "11": do_uninstall, "12": do_update,
         }
         if choice == "0":
             print("Bye.")
