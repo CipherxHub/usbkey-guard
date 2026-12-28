@@ -5,8 +5,8 @@
 - Someone opening your files when the USB stick is not plugged in
 - Someone with administrator rights reading the files at rest (they get ciphertext)
 - Someone copying the encrypted folder to another machine (no stick + passphrase = no data)
-- Accidental data loss: verified encryption before plaintext removal, journaled metadata,
-  refusal to delete edited files
+- Accidental data loss: encryption is verified before plaintext is removed, and files that
+  were edited, are in use, or have a damaged encrypted copy are not deleted
 
 ## Does not protect against
 
@@ -15,6 +15,47 @@
 - Someone with your passphrase **and** your USB stick
 - Deleting or formatting the encrypted vault (that destroys data, but reveals nothing)
 - Hardware-level attacks, cold-boot attacks, or a compromised operating system
+- Undeleting: removed plaintext is deleted, not wiped. Until Windows reuses the space, recovery
+  tools, shadow copies and backups may still have it. Use full-disk encryption as well if
+  that matters to you
+
+## What an attacker can still see
+
+Only file contents are encrypted. The vault's `manifest.json` lists every file's name, size and
+SHA-256 hash in the clear, because locking has to work without your passphrase. Someone with the
+vault folder can see what the files are called, and can check whether a file they already have is
+in it. For very short or predictable contents they could find the content by guessing.
+
+Each encrypted file is tied to its name and cannot be changed or swapped unnoticed. The list
+itself is not signed: someone who can write to the vault folder could remove an entry, or put
+back an older copy of the whole vault, without being detected.
+
+## What is not kept
+
+- Timestamps, attributes (read-only, hidden) and per-file permissions. Restored files get the
+  permissions of their folder.
+- Alternate data streams. `convert` and `update` refuse a file that has them unless you pass
+  `--drop-streams`; the marker Windows puts on downloads is ignored.
+- Files over 1 GB are refused. (Up to 1.0.15 the limit was 64 MB; those versions can also
+  open vaults with larger files.)
+
+`convert` also refuses names that Windows could not restore later, such as `aux.txt`, a name
+ending in a dot, or two names that differ only in case.
+
+## Edited and new files
+
+Locking removes only what the vault already holds. Edited files are kept and reported as an
+error, and new files are listed as "not in the vault"; both stay readable. Run
+`usbkey vault update --vault-id <id>` (menu option 12) to put them into the vault, then lock.
+This needs the stick and the passphrase, so the background service cannot do it for you.
+
+The previous version of an updated file is deleted. Files you delete from the folder stay in the
+vault, since a missing file usually just means it is locked.
+
+If the PC loses power during an unlock, a partly restored file can stay behind as
+`~uk????.tmp`. Locking lists it; delete it yourself.
+
+There is no command to change a passphrase. Use `vault remove` and encrypt again.
 
 ## Locking depends on the background service
 
@@ -81,8 +122,11 @@ volume serial.
 
 ## State folder
 
-`%PROGRAMDATA%\usbkey` holds only metadata: volume identity, vault paths, salts, hashes and
-ACL snapshots. It never holds a key or a passphrase. It is writable by local users so that a
+`%PROGRAMDATA%\usbkey` holds metadata: volume identity, vault paths, file names, salts, hashes
+and ACL snapshots. It never holds a passphrase. The one exception to "no keys" is
+`keystore-backup`: after `OVERWRITE` or `--replace` it contains the old `key.dat`, including its
+secret. `uninstall --purge` keeps that folder; delete it once you no longer need vaults made
+with the old key. The state folder is writable by local users so that a
 normal, non-elevated TUI session can register, unlock and release vaults; run
 `usbkey-setup harden` if you would rather trade that for admin-only vault management.
 

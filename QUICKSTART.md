@@ -13,6 +13,7 @@
    - Type `YES`
 6. The original files vanish from `D:\Private`. Only ciphertext remains in the vault.
 7. Choose **4) Unlock a vault**, select it, enter the passphrase. Files return.
+   If you edit or add files, choose **12) Save changes into a vault** before locking.
 8. Unplug the USB stick. Within ~5 seconds the decrypted files are wiped again.
 9. Plug it back in. Files stay gone until you unlock with the passphrase again.
 
@@ -21,6 +22,8 @@
 ```
 python -m usbkey_guard status              # key present? vaults locked?
 python -m usbkey_guard vault verify        # integrity check
+python -m usbkey_guard vault update --vault-id <id>         # save edited and new files
+python -m usbkey_guard vault info --vault-id <id>           # details of one vault
 python -m usbkey_guard vault remove --vault-id <id> --yes   # decrypt for good
 python -m usbkey_guard export-recovery D:\Recovery          # bundle to keep off this PC
 ```
@@ -62,11 +65,16 @@ The stick works on both machines; nothing secret is copied between them.
 ## If something goes wrong
 
 - Wrong passphrase → refused with a clear message, nothing is written.
-- Edited file at lock time → lock refuses to delete it; your changes are preserved.
+- Edited file at lock time → lock refuses to delete it; your changes are preserved. Save them
+  with `vault update` (menu option 12), then lock again.
+- File in use at lock time → it is kept and the rest is locked. Close it and lock again.
+- "encrypted copy missing or damaged" → lock kept the file because it is the only good copy.
+  Copy it somewhere safe, then check the vault with `vault verify`.
 - A file in the work folder that differs from the vault → unlock refuses to overwrite it
   and writes nothing at all. Move it aside, then unlock again (or `--force`).
 - Want to stop protecting a vault → **8) Stop protecting a vault**, or
   `python -m usbkey_guard vault remove --vault-id <id> --yes`. Files become ordinary files.
 - Reinstalled machine → `python -m usbkey_guard vault attach --vault-dir D:\Private.vault`, then unlock.
-- Lost stick → there is no recovery. Keep a second copy of `key.dat` on a spare stick
-  and keep your passphrase somewhere safe.
+- Lost stick → there is no recovery. A copy of `key.dat` on a spare stick is not accepted,
+  because the key is bound to the first stick's volume serial. Keep an unencrypted backup in a
+  safe place, and keep your passphrase somewhere safe.
