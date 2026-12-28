@@ -29,6 +29,10 @@ ALLOWED_EXCEPTIONS = {
     "setup_app.py": {"rmtree", "unlink"},
     # statewrite.py removes only the temp file it just wrote.
     "statewrite.py": {"unlink"},
+    # fileops.py removes only files it has just created, and renames a finished
+    # temp file into place (os.rename refuses to overwrite on Windows). User
+    # files are deleted in one place only: delete_if_unchanged.
+    "fileops.py": {"unlink", "rename"},
 }
 
 
@@ -62,10 +66,15 @@ def test_only_acl_module_mutates_protected_objects():
 
 
 def test_vault_deletes_only_verified_plaintext():
-    text = (PKG / "vault.py").read_text(encoding="utf-8")
-    assert "os.remove(target)" in text
-    assert text.count("_sha(target.read_bytes())") >= 2
-    assert "shutil.rmtree" not in text
+    vault = (PKG / "vault.py").read_text(encoding="utf-8")
+    ops = (PKG / "fileops.py").read_text(encoding="utf-8")
+    # The delete goes through the handle that was hashed, after the comparison.
+    assert (ops.index('!= entry["sha256"]:\n            return "changed"')
+            < ops.index("FileDispositionInfo"))
+    assert ops.count("FileDispositionInfo") == 1
+    assert vault.count("fileops.delete_if_unchanged(") == 2  # convert and lock
+    assert vault.count("os.remove(") == 1  # _delete_ciphertext, after `remove`
+    assert "shutil.rmtree" not in vault + ops
 
 
 def test_setup_only_removes_its_own_paths():
