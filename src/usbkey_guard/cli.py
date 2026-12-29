@@ -8,10 +8,11 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 
 from . import audit as audit_mod
-from . import config, enforce, keystore, paths, procs, setup_app, snapshot, vault
+from . import config, enforce, keystore, paths, procs, progress, setup_app, snapshot, vault
 from .errors import UsbKeyError
 from .journal import Journal
 from .log import get_log
+from .passphrase import weakness
 
 _log = get_log("cli")
 
@@ -27,7 +28,8 @@ nobody can read them - including an administrator. Keep this page offline.
 2. If the tool is broken, reinstall it, then run:
        usbkey vault attach <path-to-your-vault-folder>
        usbkey-tui   -> Unlock
-3. If the stick is lost, there is no recovery without the passphrase.
+3. If the stick is lost, the vault cannot be opened, even with the passphrase.
+   Stop protecting the vault (or keep an unencrypted backup) before you retire a stick.
 4. For ACL-protected folders (legacy), two commands restore access as admin:
        icacls "D:\\SomeFolder" /remove:d "BUILTIN\\Users" /t /c
        icacls "D:\\SomeFolder" /setowner "%USERDOMAIN%\\%USERNAME%" /t /c
@@ -73,10 +75,22 @@ def cmd_doctor(args) -> int:
     return 4 if pending else 0
 
 
+def _print_json(data) -> None:
+    print(json.dumps(data, indent=2))
+
+
 def cmd_status(args) -> int:
     cfg = enforce.load_config()
     identity = cfg.get("identity") or {}
     drive = keystore.find_key(identity) if identity else None
+    if args.json:
+        _print_json({
+            "enrolled": bool(identity), "key_present": bool(drive), "key_drive": drive,
+            "acl_roots": [{"id": r["id"], "locked": bool(r.get("locked")),
+                           "path": r["path"]} for r in cfg["roots"]],
+            "vaults": vault.status_data(),
+        })
+        return 0
     print("STATUS: key", ("PRESENT on " + str(drive)) if drive else "ABSENT")
     for root in cfg["roots"]:
         print(f"  ACL  {root['id']} locked={root.get('locked')} {root['path']}")
@@ -166,7 +180,11 @@ def cmd_unlock(args) -> int:
 
 
 def cmd_verify(args) -> int:
-    problems = enforce.verify() + vault.verify()
+    with progress.shown() as show:
+        problems = enforce.verify() + vault.verify(progress=show)
+    if args.json:
+        _print_json({"ok": not problems, "problems": problems})
+        return 6 if problems else 0
     if problems:
         print("DRIFT DETECTED:")
         for p in problems:
@@ -221,19 +239,61 @@ def cmd_export_recovery(args) -> int:
     return 0
 
 
+def _print_plan(plan: dict) -> None:
+    print("Would encrypt:", plan["target"])
+    print("Into:         ", plan["vault"])
+    print(f"Files:         {len(plan['files'])} ({plan['bytes'] / 1e6:,.1f} MB), "
+          f"{len(plan['dirs'])} subfolder(s)")
+    print("All checks passed. Nothing was written or removed.")
+
+
+def _print_info(info: dict) -> None:
+    extra = info["not_in_vault"]
+    print("Vault id:     ", info["id"])
+    print("State:        ", f"{info['state']} ({info['present']}/{info['files']} files present)")
+    print("Files live in:", info["path"])
+    print("Encrypted in: ", info["vault_dir"])
+    print("Size:         ", f"{info['bytes'] / 1e6:,.1f} MB")
+    print("Created:      ", info["created"] or "unknown")
+    print("Key:          ", info["key"])
+    if extra:
+        print("Not in the vault, stays readable when locked:")
+        for name in extra:
+            print("  " + name)
+
+
 def cmd_vault(args) -> int:
+    if args.json and args.action not in ("status", "verify", "info"):
+        print("--json works with status, verify and info")
+        return 1
+    if args.dry_run and args.action != "convert":
+        print("--dry-run works with convert")
+        return 1
+    with progress.shown() as show:
+        return _vault_action(args, show)
+
+
+def _vault_action(args, show) -> int:
     if args.action == "convert":
         if not args.work_dir or not args.vault_dir:
             print("--work-dir and --vault-dir are both required")
             return 1
+        if args.dry_run:
+            _print_plan(vault.plan_convert(args.work_dir, args.vault_dir,
+                                           drop_streams=args.drop_streams))
+            return 0
         if not args.yes:
             print("Pass --yes after confirming your backup.")
             return 1
-        m = vault.convert(args.work_dir, args.vault_dir,
-                          passphrase=_passphrase(args), yes=True)
+        given = _passphrase(args)
+        if given and (weak := weakness(given)):
+            print("WARNING: this passphrase is easy to guess:", weak, file=sys.stderr)
+        m = vault.convert(args.work_dir, args.vault_dir, passphrase=given, yes=True,
+                          drop_streams=args.drop_streams, progress=show)
         print("Vault id:", m["id"], "files:", len(m["files"]))
         if m.get("kept"):
-            print("Kept (changed during conversion, still plaintext):", ", ".join(m["kept"]))
+            print("Kept (changed or in use during conversion, still plaintext):",
+                  ", ".join(m["kept"]))
         return 0
     if args.action == "attach":
         if not args.vault_dir:
@@ -245,10 +305,23 @@ def cmd_vault(args) -> int:
         print("Unlock it with the passphrase to restore the files there.")
         return 0
     if args.action == "status":
+        if args.json:
+            _print_json(vault.status_data())
+            return 0
         print("\n".join(vault.status()))
         return 0
+    if args.action == "info":
+        if not args.vault_id:
+            print("--vault-id is required")
+            return 1
+        info = vault.info(args.vault_id)
+        _print_json(info) if args.json else _print_info(info)
+        return 0
     if args.action == "verify":
-        problems = vault.verify()
+        problems = vault.verify(progress=show)
+        if args.json:
+            _print_json({"ok": not problems, "problems": problems})
+            return 6 if problems else 0
         print("OK" if not problems else "\n".join(problems))
         return 0 if not problems else 6
     if args.action == "lock":
@@ -258,8 +331,24 @@ def cmd_vault(args) -> int:
             print("--vault-id is required")
             return 1
         for line in vault.unlock(args.vault_id, passphrase=_passphrase(args),
-                                 force=args.force):
+                                 force=args.force, progress=show):
             print("restored:", line)
+        return 0
+    if args.action == "update":
+        if not args.vault_id:
+            print("--vault-id is required")
+            return 1
+        result = vault.update(args.vault_id, passphrase=_passphrase(args),
+                              drop_streams=args.drop_streams, progress=show)
+        for name in result["updated"]:
+            print("updated:", name)
+        for name in result["added"]:
+            print("added:", name)
+        if not result["updated"] and not result["added"]:
+            print("The vault already has the current version of every file in the folder.")
+        if result["not_in_folder"]:
+            print(len(result["not_in_folder"]),
+                  "file(s) are only in the vault; they were left as they are.")
         return 0
     if args.action == "remove":
         if not args.vault_id:
@@ -270,7 +359,7 @@ def cmd_vault(args) -> int:
             print("add --keep-ciphertext to keep the encrypted copy on disk.")
             return 1
         result = vault.remove(args.vault_id, passphrase=_passphrase(args), yes=True,
-                              keep_ciphertext=args.keep_ciphertext)
+                              keep_ciphertext=args.keep_ciphertext, progress=show)
         print(f"Unprotected vault {result['id']}: {result['files']} file(s) "
               f"are now ordinary files in {result['work_dir']}")
         if result["deleted_ciphertext"]:
@@ -386,8 +475,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=False)
 
     sub.add_parser("doctor").set_defaults(func=cmd_doctor)
-    sub.add_parser("status").set_defaults(func=cmd_status)
-    sub.add_parser("verify").set_defaults(func=cmd_verify)
+    for name, func in (("status", cmd_status), ("verify", cmd_verify)):
+        s = sub.add_parser(name)
+        s.add_argument("--json", action="store_true", help="print JSON for scripts")
+        s.set_defaults(func=func)
 
     e = sub.add_parser("enroll")
     e.add_argument("--drive", required=True)
@@ -434,8 +525,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     va = sub.add_parser("vault")
     va.add_argument("action",
-                    choices=["convert", "attach", "unlock", "lock", "status",
-                             "verify", "remove"])
+                    choices=["convert", "attach", "unlock", "update", "lock",
+                             "status", "info", "verify", "remove"])
     va.add_argument("--work-dir")
     va.add_argument("--vault-dir")
     va.add_argument("--vault-id")
@@ -446,6 +537,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="unlock: overwrite files that differ from the vault")
     va.add_argument("--keep-ciphertext", action="store_true",
                     help="remove: keep the encrypted folder (re-attach it later)")
+    va.add_argument("--dry-run", action="store_true",
+                    help="convert: run every check and show what would be encrypted")
+    va.add_argument("--drop-streams", action="store_true",
+                    help="convert, update: accept that alternate data streams are lost")
+    va.add_argument("--json", action="store_true",
+                    help="status, verify, info: print JSON for scripts")
     va.add_argument("--yes", action="store_true")
     va.set_defaults(func=cmd_vault)
 
@@ -464,8 +561,25 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _never_fail_on_output() -> None:
+    """A redirected console is often cp1252; a file name it cannot show must not
+    turn a finished unlock into an error."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
+
+def _fail(args, message: str, code: int) -> int:
+    if getattr(args, "json", False):
+        _print_json({"error": message, "code": code})
+    else:
+        print(message)
+    return code
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    _never_fail_on_output()
     if not getattr(args, "func", None):
         # `python -m usbkey_guard` with no arguments opens the menu; nobody
         # should have to remember the module name of the TUI.
@@ -474,17 +588,17 @@ def main(argv=None) -> int:
     try:
         return int(args.func(args))
     except UsbKeyError as exc:
-        print(f"ERROR({exc.code}): {exc}")
-        return exc.code
+        return _fail(args, f"ERROR({exc.code}): {exc}", exc.code)
+    except KeyboardInterrupt:
+        print("Cancelled.", file=sys.stderr)
+        return 130
     except InvalidTag:
         # AES-GCM authenticates before decrypting: nothing was written.
-        print("ERROR: wrong passphrase, wrong USB stick, or damaged ciphertext. "
-              "Nothing was written.")
-        return 1
+        return _fail(args, "ERROR: wrong passphrase, wrong USB stick, or damaged "
+                           "ciphertext. Nothing was written.", 1)
     except Exception as exc:
         _log.exception("unhandled")
-        print(f"ERROR: {type(exc).__name__}: {exc}")
-        return 1
+        return _fail(args, f"ERROR: {type(exc).__name__}: {exc}", 1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+{
+  "identity": {
+    "drive": "C:\\fixture\\stick\\",
+    "serial": "1122334455",
+    "volume_guid": "\\\\?\\Volume{00000000-0000-0000-0000-0000000000aa}"
+  },
+  "roots": [],
+  "settings": {
+    "grace_seconds": 3,
+    "shutdown_grace_seconds": 15
+  }
+}

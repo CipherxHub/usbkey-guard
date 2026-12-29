@@ -28,6 +28,7 @@ from typing import Any
 import win32api
 import win32file
 
+from . import statewrite
 from .log import get_log, redact
 
 KEY_NAME = "key.dat"
@@ -38,6 +39,7 @@ KEY_VERSION = 2
 PRESENCE_TAG_V1 = b"usbkey-presence-v1"
 PRESENCE_TAG_V2 = b"usbkey-presence-v2"
 _log = get_log("keystore")
+_last_good: bytes | None = None  # digest of the last key file that verified
 
 
 def drive_identity(drive: str) -> dict[str, str]:
@@ -86,7 +88,7 @@ def _checks_out(payload: dict[str, Any]) -> bool:
 
 
 def _write_durable(path: Path, data: bytes) -> None:
-    """Flush the key file to the stick before reporting success."""
+    """Flush to disk before returning."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
     fd = os.open(str(path), flags, 0o600)
     try:
@@ -101,6 +103,23 @@ def _write_durable(path: Path, data: bytes) -> None:
         os.close(fd)
 
 
+def _write_key(path: Path, data: bytes) -> None:
+    """Write a complete new key file, then swap it in.
+
+    Writing over key.dat directly would leave no key at all on the stick if it
+    were pulled halfway.
+    """
+    tmp = path.with_name(path.name + ".new")
+    try:
+        _write_durable(tmp, data)
+        if tmp.read_bytes() != data:
+            raise OSError("the stick did not store the key file correctly: " + str(path))
+        os.replace(tmp, path)
+    except BaseException:
+        statewrite.discard(tmp)
+        raise
+
+
 def _backup_existing_key(path: Path) -> Path | None:
     """Copy the current key.dat into the state folder before it is replaced."""
     try:
@@ -113,7 +132,12 @@ def _backup_existing_key(path: Path) -> Path | None:
         while target.exists():
             target = dest / f"key-{stamp}-{suffix}.dat"
             suffix += 1
-        target.write_bytes(path.read_bytes())
+        data = path.read_bytes()
+        _write_durable(target, data)
+        if target.read_bytes() != data:
+            statewrite.discard(target)
+            _log.error("the key file backup did not read back correctly")
+            return None
         return target
     except OSError as exc:
         _log.error("could not back up existing key file: %s", exc)
@@ -150,7 +174,7 @@ def enroll(drive: str, replace: bool = False) -> dict[str, Any]:
         "volume_guid": ident["volume_guid"],
     }
     payload["verifier"] = _verifier(secret, payload)
-    _write_durable(path, json.dumps(payload, indent=2).encode("utf-8"))
+    _write_key(path, json.dumps(payload, indent=2).encode("utf-8"))
     _log.info("enrolled stick %s serial=%s", ident["drive"], redact(ident["serial"]))
     return {"identity": ident, "key_file": str(path), "previous_key_backup": backup}
 
@@ -191,6 +215,7 @@ def adopt(drive: str) -> dict[str, Any]:
 
 
 def verify(drive: str, expected: dict[str, str]) -> bool:
+    global _last_good
     try:
         ident = drive_identity(drive)
     except Exception:
@@ -203,12 +228,21 @@ def verify(drive: str, expected: dict[str, str]) -> bool:
     if not path.exists():
         return False
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        payload = json.loads(raw.decode("utf-8"))
         if not isinstance(payload, dict):
             return False
         if str(payload.get("serial", "")) != ident["serial"]:
             return False
-        return _checks_out(payload)
+        # The service asks every second. The answer depends only on the bytes of
+        # the file, so scrypt runs again only when they change.
+        digest = hashlib.sha256(raw).digest()
+        if digest == _last_good:
+            return True
+        if not _checks_out(payload):
+            return False
+        _last_good = digest
+        return True
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

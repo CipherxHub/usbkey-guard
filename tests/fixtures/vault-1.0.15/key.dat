@@ -1,0 +1,8 @@
+{
+  "v": 2,
+  "secret": "72220adc11646ae442be21e46490ecd89af0f728ad182de38941a4ee19753fc0",
+  "salt": "49a251399889358be2bc4935c60498b4",
+  "serial": "1122334455",
+  "volume_guid": "\\\\?\\Volume{00000000-0000-0000-0000-0000000000aa}",
+  "verifier": "f4dcda1155692a9efe533cdb141b313ae53bf64d353d613a64221d87d383c852"
+}

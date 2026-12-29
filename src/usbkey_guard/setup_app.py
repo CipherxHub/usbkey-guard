@@ -755,12 +755,27 @@ def _purge_state() -> int:
     if not _state_is_purgeable(root):
         print("Refusing to delete an unexpectedly shallow state folder:", root)
         return 1
+    # Key files that were replaced with OVERWRITE. They are the only way back
+    # into vaults made with the old key, and those may be on another drive.
+    old_keys = root / "keystore-backup"
+    keep = old_keys.is_dir() and any(old_keys.iterdir())
     try:
-        shutil.rmtree(root)
+        if keep:
+            for child in root.iterdir():
+                if child == old_keys:
+                    continue
+                shutil.rmtree(child) if child.is_dir() else child.unlink()
+        else:
+            shutil.rmtree(root)
     except OSError as exc:
         print("WARNING: could not remove the state folder:", exc)
         print("Delete it manually:", root)
         return 1
+    if keep:
+        print("State folder removed, except for replaced key files:", old_keys)
+        print("They can still open vaults made with an old key. Delete that folder "
+              "yourself if you no longer need them.")
+        return 0
     print("State folder removed:", root)
     return 0
 

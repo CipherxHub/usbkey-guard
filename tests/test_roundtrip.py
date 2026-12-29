@@ -3,6 +3,8 @@ import pytest
 
 from usbkey_guard import acl, enforce, paths, snapshot
 
+pytestmark = pytest.mark.elevated
+
 
 @pytest.fixture
 def protected_root(isolated_state, tmp_path, monkeypatch):

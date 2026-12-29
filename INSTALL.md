@@ -322,8 +322,10 @@ python -m usbkey_guard.setup_app uninstall --purge
 python -m pip uninstall -y usbkey-guard
 ```
 
-`--purge` also deletes `C:\ProgramData\usbkey`. Without it the state folder is
-preserved, which is what you want if vaults still exist: reinstall, then
+`--purge` also deletes `C:\ProgramData\usbkey`, except for `keystore-backup` if
+you ever replaced a key: those files can still open vaults made with the old key.
+Without `--purge` the state folder is preserved, which is what you want if vaults
+still exist: reinstall, then
 `python -m usbkey_guard vault attach --vault-dir <vault folder>` registers them
 again.
 

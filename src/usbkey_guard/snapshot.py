@@ -6,6 +6,8 @@ from typing import Any
 
 import win32security
 
+from . import statewrite
+from .errors import UsbKeyError
 from .paths import STATE_ROOT, ensure_state_tree
 from .privs import enable_privileges
 
@@ -74,19 +76,23 @@ def _backup_dir(root: str) -> Path:
 
 
 def save(root: str, snap: dict[str, Any], stick_dir: str | None = None) -> None:
-    """Store three independent copies of the recovery data."""
+    """Store three independent copies of the recovery data.
+
+    While a folder is locked this is the only record of its real permissions, so
+    each file is replaced in one step, never written over.
+    """
     d = _backup_dir(root)
-    (d / "sddl.txt").write_text(snap["sddl"], encoding="utf-8")
-    (d / "owner.txt").write_text(snap["owner"] + "\n" + snap["group"] + "\n", encoding="utf-8")
-    (d / "meta.json").write_text(json.dumps(snap, indent=2, sort_keys=True), encoding="utf-8")
+    statewrite.save_text(d / "sddl.txt", snap["sddl"])
+    statewrite.save_text(d / "owner.txt", snap["owner"] + "\n" + snap["group"] + "\n")
+    statewrite.save_text(d / "meta.json", json.dumps(snap, indent=2, sort_keys=True))
     if stick_dir:
         try:
             remote = Path(stick_dir) / "acl-backup" / root
             remote.mkdir(parents=True, exist_ok=True)
-            (remote / "sddl.txt").write_text(snap["sddl"], encoding="utf-8")
-            (remote / "owner.txt").write_text(snap["owner"] + "\n", encoding="utf-8")
-            (remote / "meta.json").write_text(json.dumps(snap, indent=2), encoding="utf-8")
-        except OSError:
+            statewrite.save_text(remote / "sddl.txt", snap["sddl"])
+            statewrite.save_text(remote / "owner.txt", snap["owner"] + "\n")
+            statewrite.save_text(remote / "meta.json", json.dumps(snap, indent=2))
+        except (OSError, UsbKeyError):
             pass  # local copy is authoritative; stick copy is best-effort
 
 
